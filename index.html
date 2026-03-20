@@ -1,0 +1,509 @@
+<!DOCTYPE html>
+<html lang="ja">
+<head>
+    <meta charset="utf-8">
+    <meta name="viewport" content="width=device-width, initial-scale=1.0, maximum-scale=1.0, user-scalable=no">
+    <title>Firebase 4P Tank Battle</title>
+    <style>
+        body { font-family: sans-serif; background: #f0f2f5; margin: 0; padding: 0; display: flex; flex-direction: column; justify-content: center; align-items: center; height: 100vh; overflow: hidden; touch-action: none; user-select: none; -webkit-user-select: none; }
+        .container { width: 90%; max-width: 500px; background: white; padding: 20px; border-radius: 10px; box-shadow: 0 2px 5px rgba(0,0,0,0.1); text-align: center; box-sizing: border-box;}
+        .hidden { display: none !important; }
+        input { width: 100%; padding: 10px; margin: 10px 0; box-sizing: border-box; font-size: 16px; }
+        button { width: 100%; padding: 12px; cursor: pointer; background: #007bff; color: white; border: none; border-radius: 5px; margin-bottom: 10px; font-size: 18px; font-weight: bold;}
+        button:disabled { background: #ccc; }
+        
+        #game-layout { display: flex; flex-direction: column; align-items: center; width: 100%; max-width: 600px; }
+        #game-canvas-container { width: 100%; aspect-ratio: 1 / 1; border: 4px solid #333; background: #fafafa; box-sizing: border-box; position: relative; }
+        canvas { width: 100%; height: 100%; display: block; image-rendering: pixelated; }
+        
+        #ui-panel { width: 100%; display: flex; flex-wrap: wrap; gap: 5px; justify-content: space-between; margin-top: 5px; margin-bottom: 5px;}
+        .status-box { flex: 1; min-width: 45%; border: 1px solid #ccc; padding: 5px; border-radius: 5px; background: white; font-size: 12px;}
+        .hp-bar { height: 8px; background: #e0e0e0; border-radius: 4px; overflow: hidden; margin-top: 3px;}
+        .hp-fill { height: 100%; background: #2ed573; transition: width 0.2s; }
+        
+        /* コントローラーエリアの改善 */
+        #controls-area { display: flex; width: 100%; flex: 1; position: relative; background: #e1e5e8; border-top: 2px solid #ccc;}
+        
+        /* ジョイスティックエリア (左側全体) */
+        #joystick-zone { flex: 1; position: relative; touch-action: none; }
+        #joystick-base { width: 100px; height: 100px; background: rgba(0,0,0,0.15); border-radius: 50%; position: absolute; transform: translate(-50%, -50%); display: none; pointer-events: none; border: 2px solid rgba(0,0,0,0.2);}
+        #joystick-stick { width: 40px; height: 40px; background: rgba(0,0,0,0.5); border-radius: 50%; position: absolute; top: 50%; left: 50%; transform: translate(-50%, -50%); pointer-events: none; }
+        
+        /* 発射ボタンエリア (右側) */
+        #fire-zone { width: 120px; display: flex; justify-content: center; align-items: center; border-left: 1px solid #ccc; }
+        #btn-fire { width: 90px; height: 90px; background: #ff4757; color: white; border-radius: 50%; border: none; font-size: 32px; box-shadow: 0 4px 0 #c0392b; touch-action: manipulation; margin: 0;}
+        #btn-fire:active { transform: translateY(4px); box-shadow: none; }
+        
+        #game-msg { position: absolute; top: 50%; left: 50%; transform: translate(-50%, -50%); font-size: 28px; font-weight: bold; color: #ff4757; text-shadow: 2px 2px 0 #fff; z-index: 10; white-space: nowrap;}
+    </style>
+</head>
+<body>
+
+<div class="container" id="menu-container">
+    <div id="setup-screen">
+        <h2>プレイヤー登録</h2>
+        <input type="text" id="user-name-input" placeholder="名前を入力（最大10文字）" maxlength="10">
+        <button id="save-name-btn">決定</button>
+    </div>
+
+    <div id="menu-screen" class="hidden">
+        <h2 id="welcome-msg"></h2>
+        <button id="create-room-btn">新しい部屋を作る</button>
+        <div style="margin: 10px 0;">または</div>
+        <input type="number" id="room-id-input" placeholder="4桁の部屋IDを入力" pattern="\d*">
+        <button id="join-room-btn" style="background: #2ed573;">部屋に入る</button>
+    </div>
+
+    <div id="lobby-screen" class="hidden">
+        <h2>待機ロビー</h2>
+        <p>部屋ID: <span id="display-room-id" style="font-size: 32px; color: #ff4757; font-weight: bold;">----</span></p>
+        <div style="border: 1px solid #ddd; padding: 10px; margin-bottom: 15px; text-align: left;" id="member-list-content"></div>
+        <div id="host-controls" class="hidden">
+            <button id="start-game-btn" style="background: #ff4757;" disabled>ゲームスタート</button>
+        </div>
+        <div id="guest-msg">ホストの開始を待っています...</div>
+    </div>
+</div>
+
+<div id="game-screen" class="hidden" style="width: 100%; height: 100%; display: flex; flex-direction: column;">
+    <div id="game-layout">
+        <div id="ui-panel"></div>
+        <div id="game-canvas-container">
+            <canvas id="gameCanvas" width="600" height="600"></canvas>
+            <div id="game-msg"></div>
+            <button id="back-to-menu-btn" class="hidden" style="position:absolute; bottom: 10px; left: 10%; width: 80%; z-index: 20;">メニューに戻る</button>
+        </div>
+    </div>
+    
+    <div id="controls-area">
+        <div id="joystick-zone">
+            <div id="joystick-base"><div id="joystick-stick"></div></div>
+        </div>
+        <div id="fire-zone">
+            <button id="btn-fire">🚀</button>
+        </div>
+    </div>
+</div>
+
+<script type="module">
+    import { initializeApp } from "https://www.gstatic.com/firebasejs/10.8.0/firebase-app.js";
+    import { getDatabase, ref, set, get, update, onValue, onDisconnect, runTransaction, push, onChildAdded } from "https://www.gstatic.com/firebasejs/10.8.0/firebase-database.js";
+
+    const firebaseConfig = {
+        apiKey: "AIzaSyAyJdlhuWgHjA7X-VAUJoanOBQhgG7p2x4",
+        authDomain: "yoshi-8ef35.firebaseapp.com",
+        databaseURL: "https://yoshi-8ef35-default-rtdb.firebaseio.com",
+        projectId: "yoshi-8ef35",
+        storageBucket: "yoshi-8ef35.firebasestorage.app",
+        messagingSenderId: "150977857583",
+        appId: "1:150977857583:web:2a1628999743e8099e9eda"
+    };
+
+    const app = initializeApp(firebaseConfig);
+    const db = getDatabase(app);
+
+    const GRID_SIZE = 20;
+    const CELL_SIZE = 30; 
+    const MAX_HP = 5;
+    const FIRE_COOLDOWN = 1000;
+    const MOVE_COOLDOWN = 150; 
+
+    const PLAYER_COLORS = { 1: "red", 2: "blue", 3: "green", 4: "orange" };
+    const Directions = { UP: {x:0, y:-1, angle:0}, DOWN: {x:0, y:1, angle:Math.PI}, LEFT: {x:-1, y:0, angle:-Math.PI/2}, RIGHT: {x:1, y:0, angle:Math.PI/2} };
+
+    let myName = localStorage.getItem("userName") || "";
+    let currentRoomId = null, myPlayerRef = null, myNumber = null, isHost = false;
+    let gameState = "lobby"; 
+    let mapData = [], playersData = {};
+    let lastFireTime = 0;
+    
+    const canvas = document.getElementById("gameCanvas");
+    const ctx = canvas.getContext("2d");
+
+    const screens = ["setup-screen", "menu-screen", "lobby-screen"];
+    function showScreen(id) {
+        if(id === "game-screen") {
+            document.getElementById("menu-container").classList.add("hidden");
+            document.getElementById("game-screen").classList.remove("hidden");
+        } else {
+            document.getElementById("menu-container").classList.remove("hidden");
+            document.getElementById("game-screen").classList.add("hidden");
+            screens.forEach(s => document.getElementById(s).classList.toggle("hidden", s !== id));
+        }
+    }
+
+    if (myName) { showScreen("menu-screen"); document.getElementById("welcome-msg").innerText = `ようこそ ${myName} さん`; }
+
+    document.getElementById("save-name-btn").onclick = () => {
+        const input = document.getElementById("user-name-input").value.trim();
+        if (input) { myName = input; localStorage.setItem("userName", myName); showScreen("menu-screen"); document.getElementById("welcome-msg").innerText = `ようこそ ${myName} さん`;}
+    };
+
+    document.getElementById("create-room-btn").onclick = async () => {
+        const roomId = Math.floor(1000 + Math.random() * 9000).toString();
+        isHost = true;
+        const map = generateConnectedMap(GRID_SIZE, GRID_SIZE);
+        await set(ref(db, `rooms/${roomId}`), { id: roomId, gameStatus: "lobby", map: JSON.stringify(map) });
+        await joinRoomBackend(roomId);
+    };
+
+    document.getElementById("join-room-btn").onclick = () => {
+        const roomId = document.getElementById("room-id-input").value;
+        if (roomId.length === 4) { isHost = false; joinRoomBackend(roomId); }
+    };
+
+    async function joinRoomBackend(roomId) {
+        currentRoomId = roomId;
+        const roomRef = ref(db, `rooms/${roomId}`);
+        const snap = await get(roomRef);
+        if (!snap.exists()) { alert("部屋が見つかりません"); return; }
+
+        const playersSnap = await get(ref(db, `rooms/${roomId}/players`));
+        let activePlayers = playersSnap.exists() ? Object.values(playersSnap.val()) : [];
+        if (activePlayers.length >= 4) { alert("部屋が満員です"); return; }
+
+        const taken = activePlayers.map(p => p.pNum);
+        for(let i=1; i<=4; i++) { if(!taken.includes(i)) { myNumber = i; break; } }
+
+        const spawn = getRandomSpawnPoint(JSON.parse(snap.val().map));
+        myPlayerRef = ref(db, `rooms/${roomId}/players/p${myNumber}`);
+        
+        await set(myPlayerRef, { name: myName, x: spawn.x, y: spawn.y, dir: "UP", hp: MAX_HP, isHost: isHost, pNum: myNumber });
+        onDisconnect(myPlayerRef).remove();
+        showLobby(roomId);
+    }
+
+    function showLobby(roomId) {
+        showScreen("lobby-screen");
+        document.getElementById("display-room-id").innerText = roomId;
+        document.getElementById("host-controls").classList.toggle("hidden", !isHost);
+        document.getElementById("guest-msg").classList.toggle("hidden", isHost);
+
+        onValue(ref(db, `rooms/${roomId}/players`), (snapshot) => {
+            if(gameState !== "lobby") return;
+            const players = snapshot.val() || {};
+            const listContent = document.getElementById("member-list-content");
+            listContent.innerHTML = "";
+            const pCount = Object.keys(players).length;
+            
+            Object.values(players).forEach(p => {
+                const pEl = document.createElement("div");
+                pEl.style.color = PLAYER_COLORS[p.pNum];
+                pEl.style.fontWeight = "bold";
+                pEl.innerText = `P${p.pNum} : ${p.name} ${p.isHost ? '👑' : ''}`;
+                listContent.appendChild(pEl);
+            });
+
+            if (isHost) document.getElementById("start-game-btn").disabled = (pCount < 2);
+        });
+
+        onValue(ref(db, `rooms/${roomId}/gameStatus`), (snapshot) => {
+            if (snapshot.val() === "playing" && gameState === "lobby") startGame();
+        });
+    }
+
+    document.getElementById("start-game-btn").onclick = () => update(ref(db, `rooms/${currentRoomId}`), { gameStatus: "playing" });
+    document.getElementById("back-to-menu-btn").onclick = () => location.reload();
+
+    async function startGame() {
+        gameState = "playing";
+        showScreen("game-screen");
+        document.getElementById("game-msg").innerText = "";
+        document.getElementById("back-to-menu-btn").classList.add("hidden");
+        
+        const snap = await get(ref(db, `rooms/${currentRoomId}`));
+        mapData = JSON.parse(snap.val().map);
+
+        onValue(ref(db, `rooms/${currentRoomId}/players`), (snapshot) => {
+            playersData = snapshot.val() || {};
+            updateUIDisplay();
+            checkGameEnd(playersData);
+        });
+
+        // 弾道の共有リスナー
+        onChildAdded(ref(db, `rooms/${currentRoomId}/bullets`), (snapshot) => {
+            const b = snapshot.val();
+            // 古い弾のデータは無視（1秒以内のものだけ描画）
+            if (Date.now() - b.t < 1000) {
+                spawnBulletEffect(b.sx, b.sy, b.ex, b.ey);
+            }
+        });
+
+        setupDynamicJoystick();
+        setupInputs();
+        requestAnimationFrame(gameLoop);
+    }
+
+    function gameLoop() {
+        if (gameState !== "playing") return;
+        drawGame();
+        requestAnimationFrame(gameLoop);
+    }
+
+    function checkGameEnd(players) {
+        if (gameState !== "playing") return;
+        const alivePlayers = Object.values(players).filter(p => p.hp > 0);
+        if (Object.keys(players).length >= 2 && alivePlayers.length === 1) {
+            endGame(`${alivePlayers[0].name} の勝利！`, PLAYER_COLORS[alivePlayers[0].pNum]);
+        } else if (Object.keys(players).length >= 2 && alivePlayers.length === 0) {
+            endGame("引き分け！", "#333");
+        }
+    }
+
+    function endGame(msg, color) {
+        gameState = "over";
+        const msgEl = document.getElementById("game-msg");
+        msgEl.innerText = msg;
+        msgEl.style.color = color;
+        document.getElementById("back-to-menu-btn").classList.remove("hidden");
+        drawGame();
+    }
+
+    function updateUIDisplay() {
+        const panel = document.getElementById("ui-panel");
+        panel.innerHTML = "";
+        Object.values(playersData).forEach(p => {
+            const hpPct = Math.max(0, (p.hp / MAX_HP) * 100);
+            panel.innerHTML += `
+                <div class="status-box" style="border-left: 4px solid ${PLAYER_COLORS[p.pNum]}; opacity: ${p.hp>0?1:0.4}">
+                    <div style="font-weight:bold;">${p.name}</div>
+                    <div class="hp-bar"><div class="hp-fill" style="width: ${hpPct}%; background: ${p.hp>0?'#2ed573':'#ff4757'};"></div></div>
+                </div>
+            `;
+        });
+    }
+
+    // --- ダイナミック・ジョイスティック (浮動式) ---
+    let moveInterval = null;
+    let currentJoyDir = null;
+
+    function setupDynamicJoystick() {
+        const zone = document.getElementById("joystick-zone");
+        const base = document.getElementById("joystick-base");
+        const stick = document.getElementById("joystick-stick");
+        let isDragging = false;
+        let startX = 0, startY = 0;
+        const MAX_DIST = 40; // スティックが動く最大半径
+
+        const handleStart = (e) => {
+            isDragging = true;
+            const rect = zone.getBoundingClientRect();
+            const clientX = e.touches ? e.touches[0].clientX : e.clientX;
+            const clientY = e.touches ? e.touches[0].clientY : e.clientY;
+            
+            // タッチした場所を基点にする
+            startX = clientX - rect.left;
+            startY = clientY - rect.top;
+
+            base.style.left = startX + "px";
+            base.style.top = startY + "px";
+            base.style.display = "block";
+            stick.style.transform = `translate(-50%, -50%)`; // 真ん中にリセット
+            
+            zone.setPointerCapture(e.pointerId);
+        };
+
+        const handleMove = (e) => {
+            if (!isDragging) return;
+            const rect = zone.getBoundingClientRect();
+            const clientX = e.touches ? e.touches[0].clientX : e.clientX;
+            const clientY = e.touches ? e.touches[0].clientY : e.clientY;
+            
+            let dx = (clientX - rect.left) - startX;
+            let dy = (clientY - rect.top) - startY;
+            
+            const dist = Math.min(Math.hypot(dx, dy), MAX_DIST);
+            const angle = Math.atan2(dy, dx);
+            
+            const moveX = Math.cos(angle) * dist;
+            const moveY = Math.sin(angle) * dist;
+
+            stick.style.transform = `translate(calc(-50% + ${moveX}px), calc(-50% + ${moveY}px))`;
+
+            if (dist > 15) { // デッドゾーン
+                let deg = angle * 180 / Math.PI;
+                let newDir = null;
+                if (deg >= -45 && deg <= 45) newDir = "RIGHT";
+                else if (deg > 45 && deg < 135) newDir = "DOWN";
+                else if (deg >= 135 || deg <= -135) newDir = "LEFT";
+                else if (deg < -45 && deg > -135) newDir = "UP";
+
+                if (newDir && newDir !== currentJoyDir) {
+                    currentJoyDir = newDir;
+                    clearInterval(moveInterval);
+                    tryMove(currentJoyDir); 
+                    moveInterval = setInterval(() => tryMove(currentJoyDir), MOVE_COOLDOWN); 
+                }
+            } else {
+                currentJoyDir = null;
+                clearInterval(moveInterval);
+            }
+        };
+
+        const handleEnd = () => {
+            isDragging = false;
+            base.style.display = "none";
+            currentJoyDir = null;
+            clearInterval(moveInterval);
+        };
+
+        zone.addEventListener("pointerdown", handleStart);
+        zone.addEventListener("pointermove", handleMove);
+        zone.addEventListener("pointerup", handleEnd);
+        zone.addEventListener("pointercancel", handleEnd);
+    }
+
+    function setupInputs() {
+        const fireBtn = document.getElementById("btn-fire");
+        fireBtn.addEventListener("pointerdown", (e) => { e.preventDefault(); tryFire(); });
+
+        window.addEventListener("keydown", (e) => {
+            if (gameState !== "playing") return;
+            let dir = null;
+            if (e.key === "ArrowUp" || e.key === "w") dir = "UP";
+            if (e.key === "ArrowDown" || e.key === "s") dir = "DOWN";
+            if (e.key === "ArrowLeft" || e.key === "a") dir = "LEFT";
+            if (e.key === "ArrowRight" || e.key === "d") dir = "RIGHT";
+            if (dir) { e.preventDefault(); tryMove(dir); }
+            if (e.key === " " || e.key === "Enter") { e.preventDefault(); tryFire(); }
+        });
+    }
+
+    function tryMove(dirName) {
+        if(gameState !== "playing") return;
+        const me = playersData[`p${myNumber}`];
+        if (!me || me.hp <= 0) return;
+
+        const dir = Directions[dirName];
+        if (me.dir !== dirName) { update(myPlayerRef, { dir: dirName }); return; }
+
+        let nx = me.x + dir.x;
+        let ny = me.y + dir.y;
+
+        if (nx < 0 || nx >= GRID_SIZE || ny < 0 || ny >= GRID_SIZE || mapData[ny][nx] === 1) return;
+
+        let collision = false;
+        Object.values(playersData).forEach(p => {
+            if(p.pNum !== myNumber && p.hp > 0 && p.x === nx && p.y === ny) collision = true;
+        });
+        if(collision) return;
+
+        update(myPlayerRef, { x: nx, y: ny, dir: dirName });
+    }
+
+    function tryFire() {
+        if(gameState !== "playing") return;
+        const now = Date.now();
+        const me = playersData[`p${myNumber}`];
+        if (!me || me.hp <= 0 || now - lastFireTime < FIRE_COOLDOWN) return;
+        
+        lastFireTime = now;
+        const dirVec = Directions[me.dir];
+        let bx = me.x, by = me.y;
+        let hitNum = null;
+
+        for (let i = 0; i < GRID_SIZE; i++) {
+            bx += dirVec.x; by += dirVec.y;
+            if (bx < 0 || bx >= GRID_SIZE || by < 0 || by >= GRID_SIZE || mapData[by][bx] === 1) {
+                break; // 壁に当たった
+            }
+            Object.values(playersData).forEach(p => {
+                if (p.hp > 0 && p.x === bx && p.y === by) hitNum = p.pNum;
+            });
+            if (hitNum) break; // 相手に当たった
+        }
+
+        // 弾のデータをFirebaseに送信 (全員に共有される)
+        const bulletRef = push(ref(db, `rooms/${currentRoomId}/bullets`));
+        set(bulletRef, { sx: me.x, sy: me.y, ex: bx, ey: by, t: now });
+
+        if (hitNum) {
+            runTransaction(ref(db, `rooms/${currentRoomId}/players/p${hitNum}/hp`), (currentHp) => {
+                return (currentHp === null || currentHp <= 0) ? currentHp : currentHp - 1;
+            });
+        }
+    }
+
+    let bulletEffects = [];
+    function spawnBulletEffect(sx, sy, ex, ey) {
+        bulletEffects.push({ sx, sy, ex, ey, time: Date.now() });
+        setTimeout(() => { bulletEffects.shift(); }, 150); // 0.15秒で線を消す
+    }
+
+    function drawGame() {
+        ctx.clearRect(0, 0, canvas.width, canvas.height);
+
+        ctx.fillStyle = "#34495e";
+        for (let y = 0; y < GRID_SIZE; y++) {
+            for (let x = 0; x < GRID_SIZE; x++) {
+                if (mapData[y][x] === 1) {
+                    ctx.fillRect(x * CELL_SIZE + 1, y * CELL_SIZE + 1, CELL_SIZE - 2, CELL_SIZE - 2);
+                }
+            }
+        }
+
+        // 弾道の描画
+        ctx.strokeStyle = "#f1c40f";
+        ctx.lineWidth = 4;
+        bulletEffects.forEach(b => {
+            ctx.beginPath();
+            ctx.moveTo(b.sx * CELL_SIZE + CELL_SIZE/2, b.sy * CELL_SIZE + CELL_SIZE/2);
+            ctx.lineTo(b.ex * CELL_SIZE + CELL_SIZE/2, b.ey * CELL_SIZE + CELL_SIZE/2);
+            ctx.stroke();
+        });
+
+        Object.values(playersData).forEach(p => {
+            if (!p || p.hp <= 0) return;
+
+            const cx = p.x * CELL_SIZE + CELL_SIZE / 2;
+            const cy = p.y * CELL_SIZE + CELL_SIZE / 2;
+            const size = CELL_SIZE * 0.75;
+
+            ctx.save();
+            ctx.translate(cx, cy);
+            ctx.rotate(Directions[p.dir].angle);
+
+            ctx.fillStyle = PLAYER_COLORS[p.pNum];
+            ctx.fillRect(-size/2, -size/2, size, size);
+            
+            ctx.fillStyle = "white";
+            ctx.beginPath(); ctx.moveTo(0, -size/2 + 2); ctx.lineTo(-size/4, 2); ctx.lineTo(size/4, 2); ctx.fill();
+
+            if(p.pNum === myNumber){
+                ctx.strokeStyle = "rgba(255,255,255,0.8)"; ctx.lineWidth = 3; ctx.strokeRect(-size/2 - 2, -size/2 - 2, size + 4, size + 4);
+            }
+            ctx.restore();
+        });
+    }
+
+    function generateConnectedMap(width, height) {
+        let map = Array.from({ length: height }, () => Array(width).fill(0));
+        for(let x=0; x<width; x++) { map[0][x] = 1; map[height-1][x] = 1; }
+        for(let y=0; y<height; y++) { map[y][0] = 1; map[y][width-1] = 1; }
+
+        let targetWalls = (width * height) * 0.25;
+        for (let i = 0; i < targetWalls; i++) {
+            let rx = Math.floor(1 + Math.random() * (width - 2));
+            let ry = Math.floor(1 + Math.random() * (height - 2));
+            if((rx<4 && ry<4) || (rx>width-5 && ry>height-5) || (rx<4 && ry>height-5) || (rx>width-5 && ry<4)) continue;
+            map[ry][rx] = 1;
+        }
+        
+        const midY = Math.floor(height/2), midX = Math.floor(width/2);
+        for(let x=1; x<width-1; x++) { map[midY][x] = 0; map[midY-1][x] = 0; }
+        for(let y=1; y<height-1; y++) { map[y][midX] = 0; map[y-1][midX] = 0; }
+
+        return map;
+    }
+
+    function getRandomSpawnPoint(map) {
+        const h = map.length, w = map[0].length;
+        while(true) {
+            let rx = Math.floor(Math.random() * w);
+            let ry = Math.floor(Math.random() * h);
+            if(map[ry][rx] === 0) return {x: rx, y: ry};
+        }
+    }
+</script>
+</body>
+</html>
